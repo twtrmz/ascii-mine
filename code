@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>ASCII Mine — mini jeu incrémental</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; background:#0b1020; color:#e7e9ff; }
+    .wrap { display:grid; grid-template-columns: 1.1fr 0.9fr; gap:12px; padding:12px; max-width:1100px; margin:0 auto; }
+    .card { background: rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.09); border-radius:14px; padding:12px; box-shadow: 0 10px 30px rgba(0,0,0,0.25); }
+    h1,h2 { margin: 0 0 10px 0; font-size: 16px; }
+    .row { display:flex; gap:10px; flex-wrap: wrap; align-items:center; }
+    .btn {
+      background: rgba(255,255,255,0.09);
+      border: 1px solid rgba(255,255,255,0.15);
+      color:#e7e9ff;
+      padding:10px 12px;
+      border-radius:12px;
+      cursor:pointer;
+      user-select:none;
+      transition: transform .05s ease, background .2s ease;
+    }
+    .btn:hover { background: rgba(255,255,255,0.13); }
+    .btn:active { transform: translateY(1px); }
+    .btn[disabled]{ opacity:.5; cursor:not-allowed; }
+    .muted { opacity:.8; font-size: 12px; }
+    pre { margin:0; white-space: pre; overflow:auto; background: rgba(0,0,0,0.25); border-radius:12px; padding:10px; border:1px solid rgba(255,255,255,0.08); }
+    .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap:10px; }
+    ul { margin: 8px 0 0 18px; padding:0; }
+    li { margin: 6px 0; }
+    .tag { display:inline-block; padding:2px 8px; border:1px solid rgba(255,255,255,0.18); border-radius:999px; font-size:12px; opacity:.9; }
+    .log { max-height: 210px; overflow:auto; }
+    .kpi { display:flex; gap:10px; flex-wrap:wrap; }
+    .kpi > div { padding:8px 10px; border-radius:12px; border:1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.06); }
+    .danger { border-color: rgba(255,120,120,0.35) !important; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>ASCII Mine <span class="tag" id="zoneTag">Zone 1</span></h1>
+
+      <div class="kpi" style="margin-bottom:10px">
+        <div>⛏️ <b>Minerais</b> : <span id="ore">0</span></div>
+        <div>💥 <b>Puissance</b> : <span id="power">1</span>/clic</div>
+        <div>🤖 <b>Mineurs</b> : <span id="miners">0</span> (<span id="ops">0</span>/s)</div>
+        <div>⭐ <b>Niveau</b> : <span id="lvl">1</span> (<span id="xp">0</span>/<span id="xpNeed">40</span>)</div>
+      </div>
+
+      <div class="row" style="margin-bottom:10px">
+        <button class="btn" id="mineBtn">Miner (clic)</button>
+        <button class="btn" id="deepBtn">Descendre d’un niveau</button>
+        <button class="btn danger" id="resetBtn" title="Réinitialise la sauvegarde">Reset</button>
+        <span class="muted" id="saveState">sauvegarde: —</span>
+      </div>
+
+      <pre id="ascii"></pre>
+
+      <div style="margin-top:10px" class="grid2">
+        <div class="card" style="padding:10px">
+          <h2>Shop</h2>
+          <div class="row">
+            <button class="btn" id="pickBtn"></button>
+            <button class="btn" id="minerBtn"></button>
+            <button class="btn" id="mapBtn"></button>
+          </div>
+          <div class="muted" style="margin-top:8px">
+            Astuce : la “Carte” débloque des événements & loot plus souvent.
+          </div>
+        </div>
+
+        <div class="card" style="padding:10px">
+          <h2>Inventaire</h2>
+          <div class="muted">Objets trouvés / achetés :</div>
+          <ul id="inv"></ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h1>Quêtes & Journal</h1>
+
+      <div class="card" style="padding:10px; margin-bottom:10px">
+        <h2>Quêtes</h2>
+        <ul id="quests"></ul>
+      </div>
+
+      <div class="card log" style="padding:10px">
+        <h2>Journal</h2>
+        <div id="log"></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s);
+
+  const defaultState = () => ({
+    ore: 0,
+    totalOre: 0,
+    power: 1,
+    miners: 0,
+    zone: 1,
+    lvl: 1,
+    xp: 0,
+    map: false,
+    inv: {}, // {name: count}
+    lastLootAt: 0,
+    lastAutoAt: performance.now(),
+    log: [],
+    quests: [
+      { id:"q1", text:"Récolter 50 minerais.", done:false, reward:{ ore: 25, item:["Pierre étrange",1] }, check:s => s.totalOre >= 50 },
+      { id:"q2", text:"Engager 1 mineur.", done:false, reward:{ ore: 40, item:["Boulon ancien",2] }, check:s => s.miners >= 1 },
+      { id:"q3", text:"Améliorer la pioche à 5 de puissance.", done:false, reward:{ ore: 60, item:["Gemme terne",1] }, check:s => s.power >= 5 },
+      { id:"q4", text:"Trouver une Relique (événement aléatoire).", done:false, reward:{ ore: 120, item:["Relique",1] }, check:s => (s.inv["Relique"]||0) >= 1 },
+    ],
+    flags: { welcomed: false }
+  });
+
+  const SAVE_KEY = "ascii_mine_save_v1";
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return defaultState();
+      const parsed = JSON.parse(raw);
+      const s = defaultState();
+      // merge shallow
+      Object.assign(s, parsed);
+      // ensure structures exist
+      s.inv = s.inv || {};
+      s.log = s.log || [];
+      s.flags = s.flags || { welcomed:false };
+      // migrate quests (keep done states)
+      const doneMap = new Map((parsed.quests||[]).map(q => [q.id, !!q.done]));
+      s.quests = defaultState().quests.map(q => ({...q, done: doneMap.get(q.id) || false}));
+      return s;
+    } catch {
+      return defaultState();
+    }
+  }
+
+  function save() {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+    $("#saveState").textContent = "sauvegarde: ok";
+    setTimeout(() => $("#saveState").textContent = "sauvegarde: auto", 800);
+  }
+
+  function addLog(msg) {
+    const t = new Date();
+    const hh = String(t.getHours()).padStart(2,"0");
+    const mm = String(t.getMinutes()).padStart(2,"0");
+    state.log.unshift(`[${hh}:${mm}] ${msg}`);
+    state.log = state.log.slice(0, 60);
+    renderLog();
+  }
+
+  function addItem(name, n=1) {
+    state.inv[name] = (state.inv[name]||0) + n;
+    renderInv();
+  }
+
+  function xpNeed(lvl) {
+    return Math.floor(30 + lvl*10 + Math.pow(lvl, 1.25)*6);
+  }
+
+  function gainXp(amount) {
+    state.xp += amount;
+    while (state.xp >= xpNeed(state.lvl)) {
+      state.xp -= xpNeed(state.lvl);
+      state.lvl += 1;
+      state.ore += 10 * state.lvl;
+      addLog(`⭐ Niveau +1 → ${state.lvl}. Bonus: +${10*state.lvl} minerais.`);
+    }
+  }
+
+  function mineClick() {
+    const base = state.power;
+    const zoneMult = 1 + (state.zone-1)*0.08;
+    const gained = Math.floor(base * zoneMult);
+    state.ore += gained;
+    state.totalOre += gained;
+    gainXp(1 + Math.floor(state.zone/2));
+
+    // loot chance (better with map)
+    const now = performance.now();
+    const cooldown = state.map ? 3500 : 6000;
+    if (now - state.lastLootAt > cooldown) {
+      const chance = state.map ? 0.12 : 0.07;
+      if (Math.random() < chance) {
+        state.lastLootAt = now;
+        const loot = rollLoot();
+        addItem(loot, 1);
+        addLog(`🎁 Tu trouves : ${loot}.`);
+      }
+    }
+    checkQuests();
+    renderAll();
+  }
+
+  function rollLoot() {
+    const z = state.zone;
+    const pool = [
+      { name:"Pierre étrange", w: 10 },
+      { name:"Gemme terne", w: 6 + z },
+      { name:"Fragment de carte", w: state.map ? 2 : 5 },
+      { name:"Boulon ancien", w: 8 },
+      { name:"Os luisant", w: 4 + Math.floor(z/2) },
+      { name:"Relique", w: Math.max(1, Math.floor(z/3)) }, // rare
+    ];
+    const total = pool.reduce((a,b)=>a+b.w,0);
+    let r = Math.random()*total;
+    for (const it of pool) { r -= it.w; if (r <= 0) return it.name; }
+    return pool[0].name;
+  }
+
+  function autoTick(dtSec) {
+    const ops = state.miners * minerRate();
+    if (ops <= 0) return;
+    const gained = Math.floor(ops * dtSec);
+    if (gained <= 0) return;
+    state.ore += gained;
+    state.totalOre += gained;
+    gainXp(Math.floor(gained/5));
+  }
+
+  function minerRate() {
+    // base 1/s, scales a bit with level + zone
+    return (1 + Math.floor(state.lvl/5)*0.15) * (1 + (state.zone-1)*0.05);
+  }
+
+  function pickCost() {
+    // power upgrade increases by +1
+    return Math.floor(15 * Math.pow(1.55, state.power-1) * (1 + (state.zone-1)*0.12));
+  }
+
+  function minerCost() {
+    return Math.floor(60 * Math.pow(1.62, state.miners) * (1 + (state.zone-1)*0.10));
+  }
+
+  function mapCost() {
+    return 220 + (state.zone-1)*50;
+  }
+
+  function buyPick() {
+    const c = pickCost();
+    if (state.ore < c) return;
+    state.ore -= c;
+    state.power += 1;
+    addLog(`🛠️ Pioche améliorée. Puissance = ${state.power}/clic.`);
+    checkQuests();
+    renderAll();
+  }
+
+  function hireMiner() {
+    const c = minerCost();
+    if (state.ore < c) return;
+    state.ore -= c;
+    state.miners += 1;
+    addLog(`🤖 Un mineur rejoint l’équipe. Mineurs = ${state.miners}.`);
+    checkQuests();
+    renderAll();
+  }
+
+  function buyMap() {
+    if (state.map) return;
+    const c = mapCost();
+    if (state.ore < c) return;
+    state.ore -= c;
+    state.map = true;
+    addItem("Carte du Gouffre", 1);
+    addLog("🗺️ Tu achètes une Carte du Gouffre. Les événements deviennent plus fréquents.");
+    renderAll();
+  }
+
+  function goDeeper() {
+    const cost = 120 + (state.zone-1)*70;
+    if (state.ore < cost) {
+      addLog(`🚫 Trop cher pour descendre (coût: ${cost} minerais).`);
+      return;
+    }
+    state.ore -= cost;
+    state.zone += 1;
+    addLog(`⬇️ Tu descends en Zone ${state.zone}. L’air est… pas super accueillant.`);
+    renderAll();
+  }
+
+  function asciiArt() {
+    const z = state.zone;
+    const vibe = z <= 2 ? "douce" : z <= 5 ? "sombre" : "inquiétante";
+    const boss = (z % 4 === 0) ? "👁️" : " ";
+    return [
+`  ┌───────────────────────────────┐`,
+`  │  ASCII MINE — atmosphère ${vibe.padEnd(11," ")} ${boss} │`,
+`  ├───────────────────────────────┤`,
+`  │        _.._                   │`,
+`  │      .'    '.                 │`,
+`  │     /  () () \\    ${z>=3 ? "____" : "    "}              │`,
+`  │    |    __    |   ${z>=3 ? "/ __ \\" : "      "}             │`,
+`  │     \\  '  '  /    ${z>=3 ? "\\____/" : "      "}             │`,
+`  │      '._--_.'                 │`,
+`  │         ||                    │`,
+`  │  [${"#".repeat(Math.min(20, z*2)).padEnd(20,".")}] profondeur │`,
+`  └───────────────────────────────┘`,
+``,
+`  Tu grattes la roche… et la roche te juge.`,
+`  (Zone ${z})`
+    ].join("\n");
+  }
+
+  function renderShop() {
+    const pc = pickCost();
+    $("#pickBtn").textContent = `🛠️ Pioche +1 (${pc} minerais)`;
+    $("#pickBtn").disabled = state.ore < pc;
+
+    const mc = minerCost();
+    $("#minerBtn").textContent = `🤖 Engager mineur (${mc} minerais)`;
+    $("#minerBtn").disabled = state.ore < mc;
+
+    const mpc = mapCost();
+    $("#mapBtn").textContent = state.map ? `🗺️ Carte (déjà achetée)` : `🗺️ Acheter Carte (${mpc} minerais)`;
+    $("#mapBtn").disabled = state.map || state.ore < mpc;
+  }
+
+  function renderInv() {
+    const ul = $("#inv");
+    ul.innerHTML = "";
+    const entries = Object.entries(state.inv).sort((a,b)=>b[1]-a[1]);
+    if (entries.length === 0) {
+      const li = document.createElement("li");
+      li.textContent = "Rien pour l’instant. (La honte.)";
+      li.className = "muted";
+      ul.appendChild(li);
+      return;
+    }
+    for (const [name, count] of entries) {
+      const li = document.createElement("li");
+      li.textContent = `${name} ×${count}`;
+      ul.appendChild(li);
+    }
+  }
+
+  function renderQuests() {
+    const ul = $("#quests");
+    ul.innerHTML = "";
+    for (const q of state.quests) {
+      const li = document.createElement("li");
+      const status = q.done ? "✅" : "⬜";
+      li.textContent = `${status} ${q.text}`;
+      ul.appendChild(li);
+    }
+  }
+
+  function renderLog() {
+    const div = $("#log");
+    div.innerHTML = "";
+    if (state.log.length === 0) {
+      div.innerHTML = `<div class="muted">Le silence… avant le grind.</div>`;
+      return;
+    }
+    for (const line of state.log) {
+      const p = document.createElement("div");
+      p.textContent = line;
+      p.style.margin = "6px 0";
+      div.appendChild(p);
+    }
+  }
+
+  function renderTop() {
+    $("#ore").textContent = state.ore;
+    $("#power").textContent = state.power;
+    $("#miners").textContent = state.miners;
+    $("#ops").textContent = (state.miners * minerRate()).toFixed(2);
+    $("#lvl").textContent = state.lvl;
+    $("#xp").textContent = state.xp;
+    $("#xpNeed").textContent = xpNeed(state.lvl);
+    $("#zoneTag").textContent = `Zone ${state.zone}`;
+    $("#ascii").textContent = asciiArt();
+  }
+
+  function renderAll() {
+    renderTop();
+    renderShop();
+    renderInv();
+    renderQuests();
+  }
+
+  function checkQuests() {
+    for (const q of state.quests) {
+      if (q.done) continue;
+      if (q.check(state)) {
+        q.done = true;
+        const r = q.reward || {};
+        if (r.ore) state.ore += r.ore;
+        if (r.item) addItem(r.item[0], r.item[1] || 1);
+        addLog(`🏁 Quête terminée: "${q.text}" → Récompense reçue.`);
+      }
+    }
+    renderQuests();
+  }
+
+  function resetGame() {
+    localStorage.removeItem(SAVE_KEY);
+    state = defaultState();
+    addLog("🧼 Reset effectué. Nouvelle vie, mêmes mauvaises décisions.");
+    renderAll();
+    save();
+  }
+
+  let state = load();
+
+  // Bind UI
+  $("#mineBtn").addEventListener("click", mineClick);
+  $("#pickBtn").addEventListener("click", buyPick);
+  $("#minerBtn").addEventListener("click", hireMiner);
+  $("#mapBtn").addEventListener("click", buyMap);
+  $("#deepBtn").addEventListener("click", goDeeper);
+  $("#resetBtn").addEventListener("click", resetGame);
+
+  // Welcome + render
+  if (!state.flags.welcomed) {
+    state.flags.welcomed = true;
+    addLog("⛏️ Bienvenue dans ASCII Mine. Ton objectif officiel: miner. Ton objectif réel: dominer le tableau… (il n’existe pas).");
+  }
+  renderAll();
+
+  // Game loop
+  setInterval(() => {
+    const now = performance.now();
+    const dt = Math.min(0.25, Math.max(0, (now - state.lastAutoAt) / 1000));
+    state.lastAutoAt = now;
+    autoTick(dt);
+    checkQuests();
+    renderTop();
+  }, 120);
+
+  // Autosave
+  setInterval(save, 10000);
+  window.addEventListener("beforeunload", save);
+})();
+</script>
+</body>
+</html>
